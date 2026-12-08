@@ -1,0 +1,34 @@
+name: YouTube HQ Auto-Renderer (17 Channels)
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+jobs:
+  render-videos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Chromium, FFmpeg & Fonts
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y chromium-browser ffmpeg fonts-inter fonts-noto-core fonts-noto-extra || \
+          sudo apt-get install -y chromium ffmpeg fonts-noto-core
+
+      - name: Install Node dependencies
+        run: npm install
+
+      - name: Run 17-Channel Drive Auto-Renderer
+        env:
+          GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
+          HQ_FOLDER_ID: ${{ secrets.HQ_FOLDER_ID }}
+        run: node renderer.js
