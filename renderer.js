@@ -52,7 +52,9 @@ async function downloadFile(drive, fileId, destPath) {
   const dest = fs.createWriteStream(destPath);
   const res = await drive.files.get({ fileId, alt: 'media' }, { responseType: 'stream' });
   await new Promise((resolve, reject) => {
-    res.data.on('end', resolve).on('error', reject).pipe(dest);
+    dest.on('finish', resolve);
+    dest.on('error', reject);
+    res.data.on('error', reject).pipe(dest);
   });
 }
 
@@ -261,11 +263,14 @@ async function processChannelFolder(drive, folder) {
   const drive = await getDriveClient();
   const folders = await listSubfolders(drive, HQ_FOLDER_ID);
   console.log(`Scanning ${folders.length} channel folders inside HQ...`);
+  let hadError = false;
   for (const f of folders) {
     try {
       await processChannelFolder(drive, f);
     } catch (e) {
+      hadError = true;
       console.error(`[${f.name}] ERROR:`, e.message);
     }
   }
+  if (hadError) process.exit(1);
 })();
