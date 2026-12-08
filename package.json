@@ -1,0 +1,10 @@
+{
+  "name": "youtube-hq-auto-renderer",
+  "version": "1.0.0",
+  "description": "Zero-Touch 17-Channel Full 1080p/4K Cloud Video Renderer (Google Drive -> Chromium+FFmpeg -> Google Drive)",
+  "main": "renderer.js",
+  "dependencies": {
+    "googleapis": "^144.0.0",
+    "ws": "^8.18.0"
+  }
+}
