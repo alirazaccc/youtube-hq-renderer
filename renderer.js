@@ -5,6 +5,27 @@ const { spawn, execSync } = require('child_process');
 const { google } = require('googleapis');
 const WebSocket = require('ws');
 
+// Local Three.js (r158 UMD build, three.min.js in repo root). 3D scenes that
+// load Three.js from a CDN get the local copy inlined instead, so headless
+// renders never wait on (or fail because of) an external CDN. 2D scenes are
+// untouched: only <script src=".../three(.min).js"> tags are replaced.
+let THREE_JS_INLINE = null;
+try {
+  THREE_JS_INLINE = fs.readFileSync(path.join(__dirname, 'three.min.js'), 'utf8')
+    .replace(/<\/script/gi, '<\\/script');
+} catch { /* three.min.js missing: CDN scenes still load over the network */ }
+
+function inlineThreeJs(html) {
+  if (!THREE_JS_INLINE) return html;
+  let replaced = 0;
+  const out = html.replace(
+    /<script\b[^>]*\bsrc\s*=\s*(["'])(?:[^"']*\/)?three(?:\.min)?\.js\1[^>]*>\s*<\/script>/gi,
+    () => { replaced++; return '<script>\n' + THREE_JS_INLINE + '\n</script>'; }
+  );
+  if (replaced) console.log(`  Inlined local three.min.js (r158), replaced ${replaced} CDN tag(s)`);
+  return out;
+}
+
 const HQ_FOLDER_ID = process.env.HQ_FOLDER_ID;
 const SA_JSON = process.env.GDRIVE_SERVICE_ACCOUNT_JSON;
 
@@ -129,6 +150,9 @@ async function renderSceneToMp4({ htmlPath, audioPath, outMp4, width, height, fp
   const chromeBin = findChrome();
   const proc = spawn(chromeBin, [
     '--headless=new', '--no-sandbox', '--disable-gpu-sandbox', '--disable-dev-shm-usage',
+    // WebGL on CPU (SwiftShader) for 3D / Three.js scenes; 2D Canvas/SVG unaffected.
+    '--use-gl=angle', '--use-angle=swiftshader', '--enable-webgl',
+    '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader',
     `--remote-debugging-port=${port}`, `--window-size=${width},${height}`,
     '--hide-scrollbars', '--force-device-scale-factor=1', 'about:blank'
   ], { stdio: 'ignore' });
@@ -152,8 +176,15 @@ async function renderSceneToMp4({ htmlPath, audioPath, outMp4, width, height, fp
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await call('Page.enable');
     const { frameTree } = await call('Page.getFrameTree');
-    await call('Page.setDocumentContent', { frameId: frameTree.frame.id, html: fs.readFileSync(htmlPath, 'utf8') });
+    await call('Page.setDocumentContent', { frameId: frameTree.frame.id, html: inlineThreeJs(fs.readFileSync(htmlPath, 'utf8')) });
     await new Promise(r => setTimeout(r, 400));
+    // 3D scenes may need a moment to initialise; wait (bounded) for renderAt.
+    for (let i = 0; i < 60; i++) {
+      const chk = await call('Runtime.evaluate', { expression: 'typeof window.renderAt', returnByValue: true });
+      if (chk && chk.result && chk.result.value === 'function') break;
+      if (i === 59) console.log('  WARNING: window.renderAt not found after 15s, proceeding anyway');
+      await new Promise(r => setTimeout(r, 250));
+    }
 
     const enc = spawn('ffmpeg', [
       '-y', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-framerate', String(fps), '-i', 'pipe:0',
